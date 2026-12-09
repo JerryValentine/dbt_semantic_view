@@ -1,4 +1,5 @@
--- Copyright 2025 Snowflake Inc. 
+
+-- Copyright 2025 Snowflake Inc.
 -- SPDX-License-Identifier: Apache-2.0
 --
 -- Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,70 +14,79 @@
 -- See the License for the specific language governing permissions and
 -- limitations under the License.
 
-{% macro get_column_comment(model_name, column_name) %}
-  {#-
-  -- Get the description from schema.yml for a specific column
-  -- This is useful for adding comments to semantic view dimensions/facts/metrics
-  --
-  -- Args:
-  --   model_name: The name of the model in schema.yml
-  --   column_name: The name of the column to get the description for
-  --
-  -- Returns:
-  --   A COMMENT clause if description exists, empty string otherwise
-  --
-  -- Example usage in semantic view:
-  --   DIMENSIONS (
-  --     JOIN.ORDER_ID AS order_id {{ get_column_comment('sample_join', 'order_id') }}
-  --   )
-  -#}
-  
-  {%- set model = none -%}
-  
-  {#- Search for the model in graph.nodes -#}
-  {%- for node in graph.nodes.values() -%}
-    {%- if node.name == model_name -%}
-      {%- set model = node -%}
-      {%- break -%}
-    {%- endif -%}
-  {%- endfor -%}
-  
-  {#- Check if model and column exist, then return the comment -#}
-  {%- if model and model.columns and column_name in model.columns -%}
-    {%- set column = model.columns[column_name] -%}
-    {%- if column.description -%}
-      {{- " COMMENT='" ~ column.description.replace("'", "''") ~ "'" -}}
-    {%- endif -%}
-  {%- endif -%}
-{%- endmacro %}
 
 {% macro get_model_comment(model_name) %}
   {#-
-  -- Get the description from schema.yml for a specific model
-  -- This is useful for adding comments to semantic views
-  --
-  -- Args:
-  --   model_name: The name of the model in schema.yml
-  --
-  -- Returns:
-  --   The description if it exists, empty string otherwise
-  --
-  -- Example usage in semantic view:
-  --   COMMENT = '{{ get_model_comment("sample_join") }}'
+    Retrieve a model description from dbts graph.
+
+    Args:
+      model_name: Name of the documented dbt model.
+
+    Returns:
+      SQL-escaped description text, or an empty string
+      if no description is available.
+
+    The documentation source does not need to be the same
+    physical Snowflake object used by the semantic view.
   -#}
-  
-  {%- set model = none -%}
-  
-  {#- Search for the model in graph.nodes -#}
-  {%- for node in graph.nodes.values() -%}
-    {%- if node.name == model_name -%}
-      {%- set model = node -%}
+
+  {%- set ns = namespace(model=none) -%}
+
+  {%- for node in graph.get('nodes', {}).values() -%}
+    {%- if node.resource_type == 'model' and node.name == model_name -%}
+      {%- set ns.model = node -%}
       {%- break -%}
     {%- endif -%}
   {%- endfor -%}
-  
-  {#- Return the model description if it exists -#}
-  {%- if model and model.description -%}
-    {{- model.description.replace("'", "''") -}}
+
+  {%- if ns.model is not none and ns.model.description -%}
+    {{- ns.model.description | replace("'", "''") -}}
   {%- endif -%}
+
+{%- endmacro %}
+
+
+{% macro get_column_comment(model_name, column_name) %}
+  {#-
+    Retrieve a column description from a documented dbt model.
+
+    Args:
+      model_name: Name of the documented dbt model.
+      column_name: Column whose description should be retrieved.
+
+    Returns:
+      A Snowflake COMMENT clause if a description exists,
+      otherwise an empty string.
+
+    Column matching is case-insensitive.
+
+    Descriptions can come from the base dbt model even when
+    the semantic view references a separate Snowflake view.
+  -#}
+
+  {%- set ns = namespace(model=none, column=none) -%}
+
+  {# Locate the documented dbt model #}
+  {%- for node in graph.get('nodes', {}).values() -%}
+    {%- if node.resource_type == 'model' and node.name == model_name -%}
+      {%- set ns.model = node -%}
+      {%- break -%}
+    {%- endif -%}
+  {%- endfor -%}
+
+  {# Locate the documented column, ignoring case #}
+  {%- if ns.model is not none and ns.model.columns -%}
+    {%- for name, column in ns.model.columns.items() -%}
+      {%- if name | upper == column_name | upper -%}
+        {%- set ns.column = column -%}
+        {%- break -%}
+      {%- endif -%}
+    {%- endfor -%}
+  {%- endif -%}
+
+  {# Return an escaped Snowflake COMMENT clause #}
+  {%- if ns.column is not none and ns.column.description -%}
+    {{- " COMMENT='" ~ (ns.column.description | replace("'", "''")) ~ "'" -}}
+  {%- endif -%}
+
 {%- endmacro %}
